@@ -1,0 +1,153 @@
+# SILVER REGISTRY: one entry per table, read by src/silver/run_silver.py.
+# Adding a table to Silver = adding an entry here, not writing a new script.
+#
+#   keys     the primary key; Silver keeps ONE row per key (SCD1) or one row
+#            per key per version (SCD2)
+#   scd      1 = keep only the latest version (overwrite on change)
+#            2 = keep full history (valid_from / valid_to / is_current)
+#   track    (SCD2 only) a change in these columns creates a new version
+#   sk       (SCD2 only) name of the surrogate key column (one per version)
+#   rename   fix source column names before anything else
+#   columns  the EXPLICIT schema: name -> Spark type, in output order.
+#            Every row is cast to this; columns not listed are dropped.
+#   rules    extra cleaning per column (see src/silver/transforms.py)
+#
+# Every string column is also trimmed, and '' becomes NULL.
+
+settings:
+  # Each run re-reads this much overlap before the last watermark. MERGE is
+  # idempotent, so re-processing rows is harmless, and it protects against
+  # rows that commit late in the source (the "watermark race").
+  lookback_minutes: 60
+
+tables:
+  - entity: orders
+    keys: [order_id]
+    scd: 1
+    columns:
+      order_id: string
+      customer_id: string
+      order_status: string
+      order_purchase_timestamp: timestamp
+      order_approved_at: timestamp
+      order_delivered_carrier_date: timestamp
+      order_delivered_customer_date: timestamp
+      order_estimated_delivery_date: timestamp
+      updated_at: timestamp
+    rules:
+      order_status: lower
+
+  - entity: order_items
+    keys: [order_id, order_item_id]
+    scd: 1
+    columns:
+      order_id: string
+      order_item_id: int
+      product_id: string
+      seller_id: string
+      shipping_limit_date: timestamp
+      price: decimal(10,2)
+      freight_value: decimal(10,2)
+      updated_at: timestamp
+
+  - entity: order_payments
+    keys: [order_id, payment_sequential]
+    scd: 1
+    columns:
+      order_id: string
+      payment_sequential: int
+      payment_type: string
+      payment_installments: int
+      payment_value: decimal(10,2)
+      updated_at: timestamp
+    rules:
+      payment_type: lower
+
+  - entity: order_reviews
+    keys: [review_sk]          # review_id is NOT unique in Olist; review_sk is the source PK
+    scd: 1
+    columns:
+      review_sk: bigint
+      review_id: string
+      order_id: string
+      review_score: int
+      review_comment_title: string
+      review_comment_message: string
+      review_creation_date: timestamp
+      review_answer_timestamp: timestamp
+      updated_at: timestamp
+
+  - entity: products
+    keys: [product_id]
+    scd: 1
+    rename:                    # the typos are in the original Kaggle data
+      product_name_lenght: product_name_length
+      product_description_lenght: product_description_length
+    columns:
+      product_id: string
+      product_category_name: string
+      product_name_length: int
+      product_description_length: int
+      product_photos_qty: int
+      product_weight_g: int
+      product_length_cm: int
+      product_height_cm: int
+      product_width_cm: int
+      updated_at: timestamp
+
+  - entity: product_category_name_translation
+    keys: [product_category_name]
+    scd: 1
+    columns:
+      product_category_name: string
+      product_category_name_english: string
+      updated_at: timestamp
+
+  - entity: geolocation
+    keys: [geolocation_id]
+    scd: 1
+    columns:
+      geolocation_id: bigint
+      geolocation_zip_code_prefix: string
+      geolocation_lat: double
+      geolocation_lng: double
+      geolocation_city: string
+      geolocation_state: string
+      updated_at: timestamp
+    rules:
+      geolocation_zip_code_prefix: zip5
+      geolocation_city: lower
+      geolocation_state: upper
+
+  - entity: customers
+    keys: [customer_id]
+    scd: 2
+    sk: customer_sk
+    track: [customer_zip_code_prefix, customer_city, customer_state]
+    columns:
+      customer_id: string
+      customer_unique_id: string
+      customer_zip_code_prefix: string
+      customer_city: string
+      customer_state: string
+      updated_at: timestamp
+    rules:
+      customer_zip_code_prefix: zip5
+      customer_city: lower
+      customer_state: upper
+
+  - entity: sellers
+    keys: [seller_id]
+    scd: 2
+    sk: seller_sk
+    track: [seller_zip_code_prefix, seller_city, seller_state]
+    columns:
+      seller_id: string
+      seller_zip_code_prefix: string
+      seller_city: string
+      seller_state: string
+      updated_at: timestamp
+    rules:
+      seller_zip_code_prefix: zip5
+      seller_city: lower
+      seller_state: upper
